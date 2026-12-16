@@ -702,9 +702,14 @@ hooks and the copy. Startup sync rewrites the hooks and refreshes the copy,
 so an existing install picks this up without a reinstall. Keeper refresh
 stages a complete replacement, then uses the same atomic directory exchange
 as clone publication. Interruption leaves a complete old or new helper at
-the hooks' path. The polkit and lock clones keep their authentication
-capability because Omarchy stamps a clone with its source's capabilities via
-`clonedFrom`.
+the hooks' path. The copy is `go=` throughout, and all three triggers run
+it only if `keeper_ok` passes: the script, `keeper/` and `ragtop/` are not
+symlinks, and those and the data folder above them are owned by the user and
+not group- or other-writable. Otherwise another account could change what
+runs as the user. The hooks get `keeper_ok_fn` from `overlay-clones.sh`;
+`Service.qml` carries the same function in `keeperCheck`. The polkit and
+lock clones keep their authentication capability because Omarchy stamps a
+clone with its source's capabilities via `clonedFrom`.
 
 Omarchy has written the overlays two ways. On 4.0.4 each is a `PanelWindow`
 in its entry file. At `7cc6a55` the menu and the three pickers are instances

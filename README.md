@@ -1423,7 +1423,9 @@ Omarchy's own overlays back, and then removes itself and its hooks. It runs
 moments after Omarchy's Remove unloads Ragtop, at the next boot, and after
 the next Omarchy update. A clone you have edited is kept and named in a
 notification. While the session is locked nothing changes, and the next
-check tries again.
+check tries again. The copy is readable only by you, and it runs only while
+it and the folders above it, up to `~/.local/share`, belong to you and no
+one else can write to them.
 
 ```bash
 ./install.sh uninstall
