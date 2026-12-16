@@ -66,6 +66,13 @@ self="$(realpath "$0")"
 # each boot; and on each Omarchy update.
 ragtop_dir="$plugins_dir/sclemance.ragtop"
 keeper_dir="${XDG_DATA_HOME:-$HOME/.local/share}/ragtop/keeper"
+# Whatever runs the kept copy checks it first with this, given its path in
+# $keeper: the script, the keeper and ragtop folders, and the data folder
+# above them must all be the user's own and writable by no one else, or
+# another account could have changed what runs. Only the data folder may be
+# a symlink, as when it lives on another disk; Ragtop never links the rest.
+# Service.qml carries the same check, as it can't read this file.
+keeper_ok_fn='keeper_ok() { local p m; for p in "$keeper" "${keeper%/*}" "${keeper%/*/*}" "${keeper%/*/*/*}"; do { [[ $p == "${keeper%/*/*/*}" || ! -L $p ]] && [[ -O $p ]] && m=$(stat -Lc %a -- "$p") && (( (8#$m & 8#022) == 0 )); } || return 1; done; }'
 boot_hook_file="$HOME/.config/omarchy/hooks/post-boot.d/ragtop-overlay-check.hook"
 
 # Every patch includes this, which is also how a Ragtop clone is recognised.
@@ -686,7 +693,9 @@ refresh_keeper() {
   parent=$(dirname "$keeper_dir")
   mkdir -p "$parent" || return 1
   tmp=$(mktemp -d "$parent/.keeper.XXXXXX") || return 1
-  if ! cp "$self" "$repo/overlay-publish.py" "$repo/i18n.sh" "$tmp/" || ! cp -r "$repo/i18n" "$tmp/"; then
+  # Readable and writable by the user alone, which is what keeper_ok checks.
+  if ! cp "$self" "$repo/overlay-publish.py" "$repo/i18n.sh" "$tmp/" || ! cp -r "$repo/i18n" "$tmp/" ||
+     ! chmod -R u+rwX,go= "$tmp"; then
     rm -rf -- "$tmp"
     return 1
   fi
@@ -703,13 +712,15 @@ install_hook() {
     '# Keeps approved Ragtop overlays in step with Omarchy updates, and takes' \
     '# them away once Ragtop has been removed (overlay-clones.sh orphaned).' \
     "ragtop=$(printf %q "$ragtop_dir")" "helper=$(printf %q "$self")" "keeper=$(printf %q "$keeper")" \
+    "$keeper_ok_fn" \
     'if [[ -e $ragtop && -x $helper ]]; then exec "$helper" sync; fi' \
-    'if [[ ! -e $ragtop && ! -L $ragtop && -f $keeper ]]; then exec bash "$keeper" orphaned; fi' \
+    'if [[ ! -e $ragtop && ! -L $ragtop && -f $keeper ]] && keeper_ok; then exec bash "$keeper" orphaned; fi' \
     'exit 0')" || return 1
   write_file "$boot_hook_file" "$(printf '%s\n' '#!/bin/bash' \
     "# Takes Ragtop's overlays away if Ragtop has been removed since." \
     "ragtop=$(printf %q "$ragtop_dir")" "keeper=$(printf %q "$keeper")" \
-    'if [[ ! -e $ragtop && ! -L $ragtop && -f $keeper ]]; then exec bash "$keeper" orphaned --retry; fi' \
+    "$keeper_ok_fn" \
+    'if [[ ! -e $ragtop && ! -L $ragtop && -f $keeper ]] && keeper_ok; then exec bash "$keeper" orphaned --retry; fi' \
     'exit 0')"
 }
 

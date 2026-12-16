@@ -1007,9 +1007,14 @@ Item {
   // overlay-clones.sh kept outside it takes the overlays away (orphaned). A
   // restart or a disable leaves the folder, and the check ends having done
   // nothing. Through systemd-run, as this plugin's own processes die with it.
+  // keeper_ok is overlay-clones.sh's keeper_ok_fn: the copy runs only if no
+  // other account could have changed it.
   Component.onDestruction: Quickshell.execDetached([
     "systemd-run", "--user", "--quiet", "--collect", "--unit", "ragtop-overlay-check-" + Date.now(),
-    "bash", "-c", 'k="${XDG_DATA_HOME:-$HOME/.local/share}/ragtop/keeper/overlay-clones.sh"; [ -f "$k" ] && exec bash "$k" orphaned --wait; exit 0'])
+    "bash", "-c", root.keeperCheck])
+  readonly property string keeperCheck: 'keeper="${XDG_DATA_HOME:-$HOME/.local/share}/ragtop/keeper/overlay-clones.sh"; '
+    + 'keeper_ok() { local p m; for p in "$keeper" "${keeper%/*}" "${keeper%/*/*}" "${keeper%/*/*/*}"; do { [[ $p == "${keeper%/*/*/*}" || ! -L $p ]] && [[ -O $p ]] && m=$(stat -Lc %a -- "$p") && (( (8#$m & 8#022) == 0 )); } || return 1; done; }; '
+    + '[[ -f $keeper ]] && keeper_ok && exec bash "$keeper" orphaned --wait; exit 0'
 
   // Namespaces of the overlays a touch can get past to the keyboard: the
   // ones patched by overlay-clones.sh, and Omarchy's own where it has

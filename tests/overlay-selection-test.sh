@@ -217,6 +217,69 @@ unwritable_hooks_then_recovered() {
   assert_file "$(hooks_dir)/post-boot.d/ragtop-overlay-check.hook"
   assert_file "$(keeper)/overlay-clones.sh"
 }
+# Service.qml's unload check, joined from its string pieces, to run as is.
+unload_check() {
+  /usr/bin/python3 -c '
+import re, sys
+text = open(sys.argv[1]).read()
+block = re.search(r"property string keeperCheck:(.*?)\n\n", text, re.S).group(1)
+print("".join(re.findall(r"\x27([^\x27]*)\x27", block)), end="")' "$repo/Service.qml"
+}
+# Each way of running the kept copy, with Ragtop's folder already gone.
+run_keeper() {
+  case $1 in
+    update) sandboxed bash "$(hooks_dir)/post-update.d/ragtop-overlay-sync.hook" ;;
+    boot) sandboxed bash "$(hooks_dir)/post-boot.d/ragtop-overlay-check.hook" ;;
+    unload) sandboxed bash -c "$(unload_check)" ;;
+  esac >"$sandbox/out" 2>&1
+}
+keeper_is_private() {
+  orphan_sandbox
+  assert_equal "$(stat -c %a "$(keeper)")" 700
+  assert_equal "$(find "$(keeper)" -perm /077 | wc -l)" 0 'nothing in the kept copy is open to others'
+}
+# keeper_refused <how>: a kept copy another account could have changed is
+# never run, by any of the three.
+keeper_refused() {
+  local way
+  for way in update boot unload; do
+    orphan_sandbox
+    case $1 in
+      symlink)
+        cp "$(keeper)/overlay-clones.sh" "$sandbox/elsewhere.sh"
+        ln -sf "$sandbox/elsewhere.sh" "$(keeper)/overlay-clones.sh" ;;
+      group) chmod g+w "$(keeper)" ;;
+      ragtop) chmod g+w "$(dirname "$(keeper)")" ;;
+      datahome) chmod o+w "$sandbox/home/.local/share" ;;
+    esac
+    rc=0; run_keeper "$way" || rc=$?
+    out=$(<"$sandbox/out")
+    assert_rc 0 "$way"
+    assert_file "$plugins/tester.menu/manifest.json"
+    [[ -e $(keeper)/overlay-clones.sh ]] || fail "$way: kept copy removed"
+  done
+}
+keeper_refused_symlink() { keeper_refused symlink; }
+keeper_refused_group() { keeper_refused group; }
+keeper_refused_ragtop() { keeper_refused ragtop; }
+keeper_refused_datahome() { keeper_refused datahome; }
+# The trusted case still works every way, including a data folder that is a
+# link to one elsewhere.
+keeper_trusted_runs() {
+  local way
+  for way in update boot unload; do
+    orphan_sandbox
+    if [[ $way == unload ]]; then
+      mv "$sandbox/home/.local/share" "$sandbox/share-elsewhere"
+      ln -s "$sandbox/share-elsewhere" "$sandbox/home/.local/share"
+    fi
+    rc=0; run_keeper "$way" || rc=$?
+    out=$(<"$sandbox/out")
+    assert_rc 0 "$way"
+    assert_no_path "$plugins/tester.menu"
+    assert_no_path "$(keeper)"
+  done
+}
 hooks_command_restores_and_clears() {
   orphan_sandbox
   rm -rf "$(keeper)" "$(hooks_dir)/post-update.d/ragtop-overlay-sync.hook" "$(hooks_dir)/post-boot.d"
@@ -240,6 +303,12 @@ run_test 'with Ragtop still there, the orphan check changes nothing' orphan_pres
 run_test 'with Ragtop gone, its own clones go and an edited one stays' orphan_removes_ours_keeps_edited
 run_test 'a locked session keeps everything for the next trigger' orphan_locked_retries_later
 run_test 'removing the last overlay takes the hooks and kept copy too' orphan_hooks_go_with_last_overlay
+run_test 'the kept copy is open to no other account' keeper_is_private
+run_test 'a symlinked kept script is never run' keeper_refused_symlink
+run_test 'a group-writable keeper folder is never run' keeper_refused_group
+run_test 'a group-writable ragtop folder is never run' keeper_refused_ragtop
+run_test 'a data folder others can write to is never run from' keeper_refused_datahome
+run_test 'a trusted kept copy runs from the hooks and on unload, data folder linked or not' keeper_trusted_runs
 run_test 'published selection batches are pruned to the newest two' selection_prunes_batches
 run_test 'failed or empty selections leave no batch folder' selection_failure_leaves_no_batch
 run_test 'a locked session and an undetermined one say different things' selection_lock_messages
