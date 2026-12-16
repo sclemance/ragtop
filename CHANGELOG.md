@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.49.3 - 2026-12-15
+
+- Send keys through Ragtop's own Wayland client, written with Python's standard library, instead of pywayland. The on-screen keyboard now works on a stock Omarchy install without `python-pywayland`, and setup no longer asks for it. The client reuses the object ids the compositor frees and raises its protocol errors. Bindings that older versions generated in `~/.local/state/ragtop/protocol-bindings` are removed.
+
 ## 0.49.2 - 2026-11-19
 
 - Keep the polkit password prompt's exclusive focus and embed the password keyboard inside its own surface. Touch input edits only that prompt and submits through its original handler. Hide the desktop keyboard and block its typed input while the prompt is open. Upgrade unedited older clones without overwriting user edits.

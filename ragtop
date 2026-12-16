@@ -1057,7 +1057,6 @@ print(", " + str(len(ms)) + " connected: " + ", ".join(m["name"] for m in ms))' 
   fi
 
   command -v monitor-sensor >/dev/null || missing+=(iio-sensor-proxy)
-  /usr/bin/python3 -c "import pywayland" 2>/dev/null || missing+=(python-pywayland)
   /usr/bin/python3 -c "import gi" 2>/dev/null || missing+=(python-gobject)
   command -v git >/dev/null || missing+=(git)
   if (( ${#missing[@]} )); then

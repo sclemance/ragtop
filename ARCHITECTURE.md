@@ -262,9 +262,16 @@ bar carries a rotation button at all.
 
 ## Typing
 
-`keyboard-helper.py` is a Wayland client in its own right. It connects to
-the compositor with pywayland, binds `zwp_virtual_keyboard_manager_v1` from
-the bundled protocol XML in `protocols/`, and becomes a keyboard.
+`keyboard-helper.py` is a Wayland client in its own right. It speaks the
+wire protocol itself, in the standard library (the `Display` class and its
+proxies), so the keyboard needs no package Omarchy doesn't ship. It binds
+`wl_seat` and `zwp_virtual_keyboard_manager_v1`, whose requests are spelled
+out in `protocols/virtual-keyboard-unstable-v1.xml`, and becomes a keyboard.
+It handles only what it needs: the registry's globals, sync callbacks,
+`delete_id` (freed ids are used again, or the compositor's table of the
+client's objects would grow with every keystroke) and `wl_display.error`,
+which it raises. `tests/wayland-client-test.sh` checks the requests against a
+fake compositor.
 
 It does not send the key that sits where a letter is printed. It sends the
 character. The layout is compiled with `xkbcli compile-keymap` from
@@ -285,9 +292,9 @@ Constraints found the hard way and worth not rediscovering:
 - fcitx5 reads a device's keymap only when it first sees the device, so a
   changed keymap needs a **new** virtual keyboard rather than a re-upload.
 - Keycodes above 255 never reach clients.
-- pywayland segfaults during interpreter teardown, so the helper exits with
-  `os._exit(0)`, wrapped, because on shell restart stdout is a broken pipe
-  and a raised flush would skip it.
+- The helper exits with `os._exit`, wrapped, because on shell restart stdout
+  is a broken pipe and a raised flush would skip it. (It also once avoided
+  pywayland's segfault during interpreter teardown.)
 
 ## Raising the keyboard by itself
 
@@ -811,13 +818,12 @@ keyboard. Do not expose key injection through the IPC interface.
 
 `install.sh` refuses to run without `omarchy`, `omarchy-shell`, `hyprctl`
 and `gdbus`, since there is no Ragtop without Omarchy 4 and Hyprland. It
-then checks four packages and names the packages rather than the commands,
+then checks three packages and names the packages rather than the commands,
 because "monitor-sensor is missing" is not something anybody can act on:
 
 | Package | For |
 | --- | --- |
 | `iio-sensor-proxy` | `monitor-sensor`, which is rotation |
-| `python-pywayland` | the keyboard helper's Wayland client |
 | `python-gobject` | the fcitx5 bridge's D-Bus |
 | `git` | cloning the overlays |
 

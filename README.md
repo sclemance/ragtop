@@ -24,7 +24,7 @@ Omarchy menu can be typed into. Put it back and everything returns to normal.
 ## Quick start
 
 ```bash
-omarchy pkg add iio-sensor-proxy python-pywayland
+omarchy pkg add iio-sensor-proxy
 omarchy plugin add https://github.com/sclemance/ragtop.git --enable
 ```
 
@@ -91,7 +91,6 @@ thing:
 | --- | --- | --- |
 | A tablet-mode switch, or read access to one | Tablet mode switching by itself | Everything, once **Tablet Mode › Always On** is set: the keyboard, rotation, the handle, the overlays |
 | An accelerometer, or `iio-sensor-proxy` | The screen following the device, and with no accelerometer the bar's rotation button goes with it. Set rotation to Locked and turn it a quarter turn at a time from the controls panel instead, which is Hyprland and needs no sensor | The keyboard, the handle, tablet mode, the overlays |
-| `python-pywayland` | The keyboard sends no keys | Rotation, tablet mode, the picker strip |
 | `python-gobject` or fcitx5 | The keyboard coming up on its own at a text field | Bringing it up from the handle, and everything else |
 | A touchscreen | Touch, obviously, but the keys, the handle and the panels all take a mouse | Rotation and tablet-mode switching, which is most of what a non-touch convertible wants |
 
@@ -153,7 +152,6 @@ without any of it. It just does less, and the setup steps say which less.
 
 | For | You need | Without it |
 | --- | --- | --- |
-| The on-screen keyboard | `python-pywayland` (official repositories) | No keys are sent, everything else still works |
 | Rotation following the device | `iio-sensor-proxy` (official repositories), and an accelerometer | The screen stays where it is until you turn it by hand from the controls panel |
 | The keyboard coming up on text fields | `python-gobject`, and fcitx5 (which Omarchy ships) | Bring it up yourself with the handle |
 | **Automatic** tablet mode | A kernel driver that reports a tablet-mode switch (`lenovo-ymc`, `intel-vbtn`, `intel-hid`, `asus-wmi`, `hp-wmi`, `thinkpad_acpi`…), and read access to it | Set **Tablet Mode › Always On** and Ragtop stays in tablet mode, which is the right answer on a slate anyway |
@@ -228,11 +226,12 @@ omarchy plugin add https://github.com/sclemance/ragtop.git --enable
 That is the whole of it: Ragtop notices it hasn't been set up and opens its
 setup in the shell, which is where the rest happens.
 
-Two packages come from Arch's own repositories and Ragtop can't install them
-for you. The setup names them, and this is the line:
+The keyboard itself needs nothing more. Rotation needs `iio-sensor-proxy`,
+which comes from Arch's own repositories, and Ragtop can't install it for
+you. The setup names it, and this is the line:
 
 ```bash
-omarchy pkg add iio-sensor-proxy python-pywayland
+omarchy pkg add iio-sensor-proxy
 ```
 
 If you'd rather do it in a terminal, or you're working on a checkout of your
@@ -1375,8 +1374,9 @@ reaches them through [Fn](#which-board).
   rescanPlugins`) can keep running previously compiled code.
 - **The bar icons are missing.** Look for a load error:
   `quickshell log -r '*=true' /run/user/$UID/quickshell/by-pid/$(pgrep -f 'quickshell.*omarchy/shell')/log.qslog | grep 'sclemance.ragtop failed'`
-- **The keyboard doesn't type.** Check that `python-pywayland` is installed:
-  the setup notification says so if it isn't.
+- **The keyboard doesn't type.** Copy the diagnostics from **Setup › Tablet ›
+  Copy Diagnostics**: its Background line says whether the key sender is
+  running.
 - **Something stops working and nothing says why.** Four things run in the
   background: the key sender, the watcher that notices text fields, the
   tablet-mode switch watcher and the rotation sensor. Any of them can die
@@ -1589,7 +1589,8 @@ itself, is Ragtop's own business and can change in a patch.
   [Gimbal](https://github.com/mechanicsunlocked/gimbal) (MIT), a tablet mode
   for the Framework Laptop 12.
 - `protocols/virtual-keyboard-unstable-v1.xml` is the Wayland virtual keyboard
-  protocol (MIT). Its Python bindings are generated on your machine on first run.
+  protocol (MIT), kept as the reference for the few requests the keyboard
+  helper sends.
 - Clones of Omarchy's overlays are made on your machine from Omarchy's
   MIT-licensed source.
 - Word suggestions, swipe and next words read language data that is not
