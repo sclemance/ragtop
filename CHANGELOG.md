@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.49.4 - 2026-12-16
+
+- Run the kept overlay cleanup copy in `~/.local/share/ragtop/keeper` only while no other account could have changed it. On unload, after an Omarchy update and at boot, the script, its folders and the data folder above them must belong to you and be writable by no one else, and the script and its folders must not be symlinks. The copy is now readable only by you. Existing installs get the check at the next startup.
+
 ## 0.49.3 - 2026-12-15
 
 - Send keys through Ragtop's own Wayland client, written with Python's standard library, instead of pywayland. The on-screen keyboard now works on a stock Omarchy install without `python-pywayland`, and setup no longer asks for it. The client reuses the object ids the compositor frees and raises its protocol errors. Bindings that older versions generated in `~/.local/state/ragtop/protocol-bindings` are removed.
