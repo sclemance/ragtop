@@ -62,9 +62,8 @@ check_deps() {
   command -v monitor-sensor >/dev/null || { missing+=(monitor-sensor); hints+=(iio-sensor-proxy); }
   command -v git >/dev/null || { missing+=(git); hints+=(git); }
   # The system Python by path, here and everywhere Ragtop runs Python: the
-  # packages below are pacman's, installed for /usr/bin/python3 only, and a
-  # mise or pyenv python3 earlier on the PATH would not see them.
-  /usr/bin/python3 -c "import pywayland" 2>/dev/null || { missing+=(python-pywayland); hints+=(python-pywayland); }
+  # package below is pacman's, installed for /usr/bin/python3 only, and a
+  # mise or pyenv python3 earlier on the PATH would not see it.
   /usr/bin/python3 -c "import gi" 2>/dev/null || { missing+=(python-gobject); hints+=(python-gobject); }
   for cmd in omarchy omarchy-shell hyprctl gdbus; do
     command -v "$cmd" >/dev/null || die "$cmd not found; Ragtop needs Omarchy 4 with Hyprland."

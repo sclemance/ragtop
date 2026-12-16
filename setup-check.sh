@@ -19,12 +19,11 @@ if [[ ! -f $conf ]]; then
   exit 0
 fi
 
-# One line to fix all of them beats four lines naming them, both here and in
+# One line to fix all of them beats a line for each, both here and in
 # the notification this feeds.
 missing=()
 command -v git >/dev/null || missing+=(git)
 command -v monitor-sensor >/dev/null || missing+=(iio-sensor-proxy)
-/usr/bin/python3 -c "import pywayland" 2>/dev/null || missing+=(python-pywayland)
 /usr/bin/python3 -c "import gi" 2>/dev/null || missing+=(python-gobject)
 (( ${#missing[@]} )) && t check.missing "omarchy pkg add ${missing[*]}"
 

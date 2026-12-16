@@ -47,7 +47,6 @@ Item {
   // any of them. It just does less, and the wording says exactly what less.
   property var deps: [
     { pkg: "iio-sensor-proxy", need: "setup.need.sensor", ok: false },
-    { pkg: "python-pywayland", need: "setup.need.pywayland", ok: false },
     { pkg: "python-gobject", need: "setup.need.gobject", ok: false },
     { pkg: "git", need: "setup.need.git", ok: false }
   ]
@@ -63,7 +62,6 @@ Item {
     id: depsProc
     command: ["sh", "-c",
       'command -v monitor-sensor >/dev/null && echo iio-sensor-proxy; ' +
-      '/usr/bin/python3 -c "import pywayland" 2>/dev/null && echo python-pywayland; ' +
       '/usr/bin/python3 -c "import gi" 2>/dev/null && echo python-gobject; ' +
       'command -v git >/dev/null && echo git; true']
     stdout: StdioCollector {

@@ -36,12 +36,16 @@ where mod is shift, ctrl, alt, super or altgr. Prints "ok" or "error: ..."
 for each command.
 """
 
+import array
 import ctypes
 import ctypes.util
 import gettext
 import json
 import os
 import re
+import shutil
+import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -49,28 +53,170 @@ import time
 import traceback
 import unicodedata
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-# Python bindings for the protocols, generated on first run from the XML.
-BINDINGS = os.path.expanduser("~/.local/state/ragtop/protocol-bindings")
-PROTOCOL_XML = os.path.join(HERE, "protocols", "virtual-keyboard-unstable-v1.xml")
-WAYLAND_XML = "/usr/share/wayland/wayland.xml"
+
+# The Wayland client: just enough of the wire protocol to be a virtual
+# keyboard, in the standard library, so the keyboard needs no package that
+# Omarchy doesn't ship. Requests and events are spelled out in wayland.xml
+# and protocols/virtual-keyboard-unstable-v1.xml; the opcodes below are their
+# order there. Each message is the object's id, then its size (header
+# included) in the high 16 bits and its opcode in the low 16, then its
+# arguments, 32 bits each in the machine's byte order. A string is its length
+# with the NUL, then its bytes padded to 32 bits; an fd travels beside the
+# bytes, as SCM_RIGHTS.
+
+class WaylandError(Exception):
+    pass
 
 
-def ensure_bindings():
-    marker = os.path.join(BINDINGS, "protocols", "virtual_keyboard_unstable_v1.py")
-    if os.path.exists(marker) and os.path.getmtime(marker) >= os.path.getmtime(PROTOCOL_XML):
-        return
-    os.makedirs(BINDINGS, exist_ok=True)
-    subprocess.run([sys.executable, "-m", "pywayland.scanner", "-i", WAYLAND_XML, PROTOCOL_XML,
-                    "-o", os.path.join(BINDINGS, "protocols")], check=True, capture_output=True)
+class Proxy:
+    """One object on the connection, its requests sent by opcode."""
+
+    def __init__(self, display, oid):
+        self.display, self.id = display, oid
+
+    def request(self, opcode, *args, fds=()):
+        self.display.send(self.id, opcode, args, fds)
 
 
-ensure_bindings()
-sys.path.insert(0, BINDINGS)
+class Registry(Proxy):
+    BIND = 0
+    GLOBAL = 0
 
-from pywayland.client import Display  # noqa: E402
-from protocols.wayland import WlSeat  # noqa: E402
-from protocols.virtual_keyboard_unstable_v1 import ZwpVirtualKeyboardManagerV1  # noqa: E402
+    def bind(self, name, interface, version, cls):
+        new = cls(self.display, self.display.new_id())
+        self.request(self.BIND, name, interface, version, new.id)
+        return new
+
+
+class Seat(Proxy):
+    pass
+
+
+class VirtualKeyboardManager(Proxy):
+    def create_virtual_keyboard(self, seat):
+        vk = VirtualKeyboard(self.display, self.display.new_id())
+        self.request(0, seat.id, vk.id)
+        return vk
+
+
+class VirtualKeyboard(Proxy):
+    def keymap(self, fmt, fd, size):
+        self.request(0, fmt, size, fds=(fd,))
+
+    def key(self, time_ms, key, state):
+        self.request(1, time_ms, key, state)
+
+    def modifiers(self, depressed, latched, locked, group):
+        self.request(2, depressed, latched, locked, group)
+
+    def destroy(self):
+        self.request(3)
+
+
+class Display:
+    """The connection, and wl_display, object 1."""
+
+    SYNC, GET_REGISTRY = 0, 1
+    ERROR, DELETE_ID = 0, 1
+
+    def __init__(self):
+        self.sock = None
+        # 1 is wl_display. A new id must be one the compositor has freed
+        # (it says so with delete_id) or the next one up: no gaps. Freed ones
+        # go first, as libwayland's do, or the compositor's table of this
+        # client's objects would grow with every keystroke's sync.
+        self.next_id = 2
+        self.free_ids = []
+        self.handlers = {}  # object id -> f(opcode, payload)
+        self.buffer = b""
+
+    def connect(self):
+        inherited = os.environ.pop("WAYLAND_SOCKET", "")
+        if inherited:
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM, fileno=int(inherited))
+            return
+        name = os.environ.get("WAYLAND_DISPLAY", "wayland-0")
+        if not name.startswith("/"):
+            runtime = os.environ.get("XDG_RUNTIME_DIR")
+            if not runtime:
+                raise WaylandError("XDG_RUNTIME_DIR is not set")
+            name = os.path.join(runtime, name)
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+        self.sock.connect(name)
+
+    def new_id(self):
+        if self.free_ids:
+            return self.free_ids.pop()
+        oid, self.next_id = self.next_id, self.next_id + 1
+        return oid
+
+    def send(self, oid, opcode, args, fds=()):
+        body = b""
+        for a in args:
+            if isinstance(a, str):
+                s = a.encode() + b"\0"
+                body += struct.pack("=I", len(s)) + s + b"\0" * (-len(s) % 4)
+            else:
+                body += struct.pack("=I", a)
+        data = struct.pack("=II", oid, (8 + len(body)) << 16 | opcode) + body
+        if fds:
+            sent = self.sock.sendmsg([data], [(socket.SOL_SOCKET, socket.SCM_RIGHTS,
+                                               array.array("i", fds))])
+            data = data[sent:]
+        if data:
+            self.sock.sendall(data)
+
+    def get_registry(self):
+        registry = Registry(self, self.new_id())
+        self.send(1, self.GET_REGISTRY, (registry.id,))
+        return registry
+
+    def _read(self):
+        """Read what the compositor has sent, and handle every whole message."""
+        fds = array.array("i")
+        data, anc, _, _ = self.sock.recvmsg(4096, socket.CMSG_SPACE(16 * fds.itemsize))
+        for level, kind, extra in anc:
+            if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                fds.frombytes(extra[:len(extra) - len(extra) % fds.itemsize])
+        for fd in fds:
+            os.close(fd)  # none of the events this client handles carries one
+        if not data:
+            raise WaylandError("the compositor closed the connection")
+        self.buffer += data
+        while len(self.buffer) >= 8:
+            oid, word = struct.unpack_from("=II", self.buffer)
+            size, opcode = word >> 16, word & 0xFFFF
+            if size < 8:
+                raise WaylandError("malformed message from the compositor")
+            if len(self.buffer) < size:
+                break
+            payload, self.buffer = self.buffer[8:size], self.buffer[size:]
+            if oid == 1 and opcode == self.ERROR:
+                obj, code = struct.unpack_from("=II", payload)
+                raise WaylandError(f"protocol error {code} on object {obj}: {_string(payload, 8)}")
+            if oid == 1 and opcode == self.DELETE_ID:
+                self.free_ids.append(struct.unpack_from("=I", payload)[0])
+                continue
+            handler = self.handlers.get(oid)
+            if handler:
+                handler(opcode, payload)
+
+    def roundtrip(self):
+        """Wait until the compositor has handled every request sent so far."""
+        callback = self.new_id()
+        done = []
+        self.handlers[callback] = lambda opcode, payload: done.append(True)
+        self.send(1, self.SYNC, (callback,))
+        try:
+            while not done:
+                self._read()
+        finally:
+            del self.handlers[callback]
+
+
+def _string(payload, offset):
+    (length,) = struct.unpack_from("=I", payload, offset)
+    return payload[offset + 4:offset + 4 + max(length - 1, 0)].decode(errors="replace")
 
 XKB = "/usr/lib/xkbcommon"
 # Real modifiers in an xkb keymap, by bit: Shift, Lock, Control, Mod1 (Alt),
@@ -682,8 +828,8 @@ class Keyboard:
         registry = self.display.get_registry()
         self.seat = None
         self.manager = None
-        registry.dispatcher["global"] = self._global
-        self.display.dispatch(block=True)
+        self.display.handlers[registry.id] = (
+            lambda opcode, payload: self._global(registry, opcode, payload))
         self.display.roundtrip()
         if not self.seat or not self.manager:
             sys.exit("the compositor has no virtual keyboard support")
@@ -695,11 +841,15 @@ class Keyboard:
         self.fcitx_down = {}  # keysym -> (keysym value, keycode, modifiers)
         self.reload()
 
-    def _global(self, registry, name, interface, version):
+    def _global(self, registry, opcode, payload):
+        if opcode != Registry.GLOBAL:
+            return  # global_remove: Hyprland keeps its seat and the manager for the session
+        (name,) = struct.unpack_from("=I", payload)
+        interface = _string(payload, 4)
         if interface == "wl_seat" and not self.seat:
-            self.seat = registry.bind(name, WlSeat, 1)
-        elif interface == "zwp_virtual_keyboard_manager_v1":
-            self.manager = registry.bind(name, ZwpVirtualKeyboardManagerV1, 1)
+            self.seat = registry.bind(name, interface, 1, Seat)
+        elif interface == "zwp_virtual_keyboard_manager_v1" and not self.manager:
+            self.manager = registry.bind(name, interface, 1, VirtualKeyboardManager)
 
     def reload(self):
         names, group = hyprland_layout()
@@ -911,8 +1061,10 @@ def dry_run(log):
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--dry-run":
         return dry_run(sys.argv[2])
+    # Bindings an older Ragtop generated here for pywayland, no longer used.
+    shutil.rmtree(os.path.expanduser("~/.local/state/ragtop/protocol-bindings"),
+                  ignore_errors=True)
     kb = None
-    failure = None
     status = 0
     ready = False
     try:
@@ -932,9 +1084,6 @@ def main():
             except ValueError as e:
                 print(f"error: {e}", flush=True)
     except BaseException as e:
-        # Held until the exit below: letting go of it here would free the
-        # half-built keyboard, and its pywayland objects with it.
-        failure = e  # noqa: F841
         status = 1
         try:
             if isinstance(e, SystemExit):
@@ -964,9 +1113,8 @@ def main():
             sys.stdout.flush()
         except Exception:
             pass  # e.g. BrokenPipeError: the shell that read us has exited
-        # Skip Python's own teardown, whatever happened above: it frees
-        # pywayland objects in an order libwayland crashes on. The
-        # compositor cleans up after the socket.
+        # Leave at once with the status worked out above, without Python's
+        # own teardown. The compositor cleans up after the socket.
         os._exit(status)
 
 

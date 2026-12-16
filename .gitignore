@@ -33,7 +33,6 @@ __pycache__/
 # Ragtop's own runtime state belongs in ~/.local/state/ragtop and
 # $XDG_RUNTIME_DIR, never here; these are the names it would use if something
 # were ever run from inside the checkout.
-protocol-bindings/
 install.conf
 settings.conf
 .ragtop-base
